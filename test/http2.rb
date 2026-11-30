@@ -71,6 +71,14 @@ class H2Client
     # the streams in the order their responses ended
     @finished = Array.new(0) { 0 }
     @auto_window = true
+    # frames read while waiting for flow-control credit, handed out first
+    @pending = Array.new(0) { H2Frame.new(0, 0, 0, "") }
+    @pending.clear
+    # what this client may still send (RFC 9113 section 6.9): the
+    # connection's window and each stream's, all 65 535 to start
+    @send_window = 65_535
+    @stream_windows = { 0 => 0 }
+    @stream_windows.delete(0)
   end
 
   def auto_window=(flag)
@@ -118,6 +126,13 @@ class H2Client
   end
 
   def next_frame(seconds = 5)
+    return @pending.shift unless @pending.empty?
+
+    read_frame(seconds)
+  end
+
+  # The next frame off the socket, past any kept ones.
+  def read_frame(seconds = 5)
     while @buf.bytesize < 9 || @buf.bytesize < 9 + frame_length
       return H2Frame.new(H2Frame::TIMED_OUT, 0, 0, "") if @sock.wait_readable(seconds).nil?
 
@@ -131,6 +146,37 @@ class H2Client
     f = H2Frame.new(@buf.getbyte(3), @buf.getbyte(4), H2.u31(@buf, 5), @buf.byteslice(9, len))
     @buf = @buf.byteslice(9 + len, @buf.bytesize - 9 - len)
     f
+  end
+
+  # `data` as one DATA frame on stream `id`, sent only once both windows
+  # allow it: until then the server's WINDOW_UPDATEs are read and applied
+  # (and SETTINGS acknowledged); other frames are kept for next_frame.
+  # False when no credit came within `seconds`.
+  def send_data(id, data, end_stream, seconds = 5)
+    n = data.bytesize
+    @stream_windows[id] = 65_535 unless @stream_windows.key?(id)
+    while @send_window < n || @stream_windows[id] < n
+      f = read_frame(seconds)
+      t = f.frame_type
+      return false if t == H2Frame::TIMED_OUT || t == H2Frame::CLOSED
+
+      if t == H2::WINDOW_UPDATE
+        increment = H2.u31(f.frame_payload, 0)
+        if f.frame_stream == 0
+          @send_window += increment
+        else
+          @stream_windows[f.frame_stream] = @stream_windows.fetch(f.frame_stream, 65_535) + increment
+        end
+      elsif t == H2::SETTINGS
+        frame(H2::SETTINGS, 1, 0, "") if (f.frame_flags & 1) == 0
+      else
+        @pending << f
+      end
+    end
+    @send_window -= n
+    @stream_windows[id] -= n
+    frame(H2::DATA, end_stream ? 1 : 0, id, data)
+    true
   end
 
   # The results of the streams `ids`, read until each has ended or the
@@ -632,14 +678,18 @@ test "concurrent uploads adding up to more than max_body_bytes do not wait for e
   a = "a" * 16_000
   b = "b" * 16_000
   # 6 x 16 000 bytes on each stream, interleaved: 192 000 together, past
-  # max_body_bytes by more than the connection window
+  # max_body_bytes by more than the connection window. The client keeps
+  # to both windows, as a conforming one does: it sends only what the
+  # server's WINDOW_UPDATEs allow, so a server that held its credit back
+  # would leave it waiting here until body_timeout.
+  sent = true
   i = 0
-  while i < 6
-    last = i == 5 ? 1 : 0
-    c.frame(H2::DATA, last, 1, a)
-    c.frame(H2::DATA, last, 3, b)
+  while i < 6 && sent
+    last = i == 5
+    sent = c.send_data(1, a, last) && c.send_data(3, b, last)
     i += 1
   end
+  assert sent, "the server stopped giving flow-control credit"
   results = c.collect([1, 3], 10)
   assert_equal "200", results[1].status
   assert_equal 96_000, results[1].body.bytesize

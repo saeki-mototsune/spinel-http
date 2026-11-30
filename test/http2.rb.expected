@@ -34,4 +34,4 @@ ok   a BodyWriter streams DATA frames and ends the stream; the connection stays
 ok   a writer's wait_closed sees the client reset its stream
 ok   HTTP/1.1 is served as before on a server with http2
 ok   with http2: false the preface is a 400
-36 tests, 131 assertions, 0 failures
+36 tests, 132 assertions, 0 failures
