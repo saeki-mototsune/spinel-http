@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - **HTTP/2** (RFC 9113) over cleartext TCP, on the same port as HTTP/1.1:
   a connection that opens with the HTTP/2 preface (h2c with prior
@@ -18,6 +18,8 @@
   `read_timeout` to an idle connection, `stream_write_timeout` to writes
   and to the wait for WINDOW_UPDATE.
 - `Response#h2_fields`, the header list of a response for HTTP/2.
+- Built and tested with upstream Spinel 2026.10.25 and the fork
+  2026.11.23.7035; CI also asks the hello example over HTTP/2.
 
 ## 0.2.0
 
