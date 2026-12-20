@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Several files per field: a multipart file named `name[]` (what
+  `<input type="file" name="photos[]" multiple>` sends) is no longer
+  refused with `MultipartMalformed`; the files go into a list read with
+  `Params#uploads(key)` (`[]` when none came), in the order sent. A file
+  named `name` is still `Params#upload`'s alone. A file list evicts a
+  String, list, nested Params or single file of the same name, and they
+  evict it, as the other kinds do. `Params#add_upload` is the parser's
+  writer.
+
 ## 0.3.0
 
 - **HTTP/2** (RFC 9113) over cleartext TCP, on the same port as HTTP/1.1:

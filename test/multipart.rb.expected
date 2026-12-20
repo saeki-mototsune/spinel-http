@@ -46,8 +46,8 @@ ok   a field name that is not valid UTF-8 is malformed
 ok   a text value that is not valid UTF-8 raises QueryMalformed
 ok   malformed header lines are refused
 ok   a header-injection attempt in a filename stays a display name
-ok   fill: a file named name[] is refused, a plain file name is fine
+ok   fill: files named name[] make a list, a plain file name stays one file
 ok   fill: names are not percent-decoded, and nesting is limited like a query string
 ok   fill: more fields than Query::MAX_PAIRS raises QueryTooMany
 ok   MultipartForm keeps parts in order, one list per kind
-49 tests, 736 assertions, 0 failures
+49 tests, 741 assertions, 0 failures
