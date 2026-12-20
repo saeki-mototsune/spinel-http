@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Several files per field: a multipart file named `name[]` (what
   `<input type="file" name="photos[]" multiple>` sends) is no longer
@@ -10,6 +10,9 @@
   String, list, nested Params or single file of the same name, and they
   evict it, as the other kinds do. `Params#add_upload` is the parser's
   writer.
+- Built and tested with upstream Spinel 2026.10.25 and the fork
+  2026.11.23.7035 (CI), and with the fork 2026.12.14.16721, CyberTrain's
+  pin.
 
 ## 0.3.0
 
