@@ -29,6 +29,10 @@ module SpinelHttp
       # String => UploadedFile (NOTES.md rule 5).
       @uploads = { "" => UploadedFile.blank }
       @uploads.delete("")
+      # The files of a `name[]` field (`<input type="file" multiple>`),
+      # typed the same way: String => Array of UploadedFile.
+      @upload_lists = { "" => [UploadedFile.blank] }
+      @upload_lists.delete("")
     end
 
     # A String value. A list or nested key gives nil, as does an absent
@@ -69,7 +73,7 @@ module SpinelHttp
     # @api public
     def key?(key)
       k = Key.string_of(key)
-      @values.key?(k) || @lists.key?(k) || @children.key?(k) || @uploads.key?(k)
+      @values.key?(k) || @lists.key?(k) || @children.key?(k) || @uploads.key?(k) || @upload_lists.key?(k)
     end
 
     # The file sent as `key` in a multipart body. The same value is never
@@ -99,6 +103,22 @@ module SpinelHttp
     # @api public
     def upload?(key)
       @uploads.key?(Key.string_of(key))
+    end
+
+    # The files sent as `key[]` in a multipart body, in the order sent: what
+    # an `<input type="file" name="photos[]" multiple>` sends. `[]` when
+    # none came (an input left empty sends none). A single file sent as
+    # `key` is {#upload}'s, not this list's.
+    # @example
+    #   params.nested(:album).uploads(:photos).each { |f| album.add_photo(f) }
+    # @param key [String, Symbol]
+    # @return [Array<UploadedFile>]
+    # @api public
+    def uploads(key)
+      list = @upload_lists[Key.string_of(key)]
+      return list unless list.nil?
+
+      Array.new(0) { UploadedFile.blank }
     end
 
     # {.max_page} until another ceiling is installed.
@@ -223,6 +243,7 @@ module SpinelHttp
       @lists.delete(k)
       @children.delete(k)
       @uploads.delete(k)
+      @upload_lists.delete(k)
       @values[k] = value
     end
 
@@ -231,6 +252,7 @@ module SpinelHttp
       @values.delete(k)
       @children.delete(k)
       @uploads.delete(k)
+      @upload_lists.delete(k)
       @lists[k] = [] unless @lists.key?(k)
       @lists[k] << value
     end
@@ -240,6 +262,7 @@ module SpinelHttp
       @values.delete(k)
       @lists.delete(k)
       @uploads.delete(k)
+      @upload_lists.delete(k)
       unless @children.key?(k)
         @children[k] = Params.new
       end
@@ -256,14 +279,31 @@ module SpinelHttp
       @values.delete(k)
       @lists.delete(k)
       @children.delete(k)
+      @upload_lists.delete(k)
       @uploads[k] = up
       nil
     end
 
+    # Appends an uploaded file to key's list ({#uploads}), evicting a
+    # String, list, nested Params or single file of the same name. Called by
+    # the multipart parser for a `key[]` file.
+    # @param key [String, Symbol]
+    # @param up [UploadedFile]
+    def add_upload(key, up)
+      k = Key.string_of(key)
+      @values.delete(k)
+      @lists.delete(k)
+      @children.delete(k)
+      @uploads.delete(k)
+      @upload_lists[k] = Array.new(0) { UploadedFile.blank } unless @upload_lists.key?(k)
+      @upload_lists[k] << up
+      nil
+    end
+
     # Stores a file at a Query.split_key-shaped path (see #set_path), the
-    # file being the leaf. A trailing "" (`files[]`) does not append: a file
-    # field has no list form, so the file is stored under the key before it,
-    # replacing an earlier one. Same cursor walk as #set_path, no recursion.
+    # file being the leaf. A trailing "" (`files[]`) appends to that key's
+    # list of files ({#uploads}). Same cursor walk as #set_path, no
+    # recursion.
     def set_upload_path(path, up)
       node = self
       i = 0
@@ -272,8 +312,11 @@ module SpinelHttp
         remaining = path.length - i
         if remaining <= 0
           done = true
-        elsif remaining == 1 || (remaining == 2 && path[i + 1] == "")
+        elsif remaining == 1
           node.set_upload(path[i], up)
+          done = true
+        elsif remaining == 2 && path[i + 1] == ""
+          node.add_upload(path[i], up)
           done = true
         else
           node = node.child!(path[i])
@@ -329,7 +372,7 @@ module SpinelHttp
     #   counts, so a form that sent only a file is not empty)
     # @api public
     def empty?
-      @values.empty? && @lists.empty? && @children.empty? && @uploads.empty?
+      @values.empty? && @lists.empty? && @children.empty? && @uploads.empty? && @upload_lists.empty?
     end
 
     def inspect
@@ -338,6 +381,7 @@ module SpinelHttp
       @lists.keys.each { |k| parts << "#{k.inspect}=>#{@lists[k].inspect}" }
       @children.keys.each { |k| parts << "#{k.inspect}=>#{@children[k].inspect}" }
       @uploads.keys.each { |k| parts << "#{k.inspect}=>#{@uploads[k].inspect}" }
+      @upload_lists.keys.each { |k| parts << "#{k.inspect}=>#{@upload_lists[k].inspect}" }
       "{#{parts.join(", ")}}"
     end
   end

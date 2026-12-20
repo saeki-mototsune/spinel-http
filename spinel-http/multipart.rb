@@ -185,7 +185,8 @@ module SpinelHttp
 
     # Puts a parsed form into a Params tree: text fields through set_path (a
     # nested name such as post[title] builds the tree, the same as an
-    # urlencoded body), files through set_upload_path. Called by a router.
+    # urlencoded body), files through set_upload_path (a `name[]` file
+    # joins that name's list, Params#uploads). Called by a router.
     # The names are used as they are: they are not percent-decoded (a
     # multipart name is raw text; Query.add_pair would decode "%5B").
     # @param params [Params] filled in place
@@ -193,8 +194,6 @@ module SpinelHttp
     # @return [nil]
     # @raise [QueryTooMany] more fields than Query::MAX_PAIRS
     # @raise [QueryTooDeep] a name nested deeper than Query::MAX_DEPTH
-    # @raise [MultipartMalformed] a file sent as `name[]` (several files per
-    #   field are not supported)
     # @api public
     def self.fill(params, form)
       total = form.text_count + form.file_count
@@ -209,8 +208,6 @@ module SpinelHttp
       i = 0
       while i < form.file_count
         path = Query.split_key(form.file_name_at(i))
-        raise MultipartMalformed, "multiple files per field are not supported" if path[path.length - 1] == ""
-
         file = form.file_at(i)
         params.set_upload_path(path, file)
         i += 1
