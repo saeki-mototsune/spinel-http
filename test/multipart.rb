@@ -701,16 +701,22 @@ end
 
 # --------------------------------------------------------------------- fill
 
-test "fill: a file named name[] is refused, a plain file name is fine" do
+test "fill: files named name[] make a list, a plain file name stays one file" do
   body = file_part(BOUNDARY, "docs[]", "a.txt", "text/plain", "x")
-  body << closing(BOUNDARY)
-  message = assert_raises("MultipartMalformed") { SpinelHttp::Multipart.fill(SpinelHttp::Params.new, parse_body(body)) }
-  assert_equal "multiple files per field are not supported", message
-  body = file_part(BOUNDARY, "doc", "a.txt", "text/plain", "x")
+  body << file_part(BOUNDARY, "docs[]", "b.txt", "text/plain", "y")
+  body << file_part(BOUNDARY, "post[photos][]", "c.png", "image/png", "z")
+  body << file_part(BOUNDARY, "doc", "d.txt", "text/plain", "w")
   body << closing(BOUNDARY)
   params = SpinelHttp::Params.new
   SpinelHttp::Multipart.fill(params, parse_body(body))
+  assert_equal ["a.txt", "b.txt"], params.uploads(:docs).map { |f| f.original_filename }
+  assert_equal ["x", "y"], params.uploads(:docs).map { |f| f.body_bytes }
+  assert_nil params.upload(:docs)
+  assert params.key?(:docs)
+  assert_equal ["c.png"], params.nested(:post).uploads(:photos).map { |f| f.original_filename }
   assert params.upload?(:doc)
+  assert_equal [], params.uploads(:doc)
+  assert_equal [], params.uploads(:none)
 end
 
 test "fill: names are not percent-decoded, and nesting is limited like a query string" do

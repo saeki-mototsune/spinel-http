@@ -15,4 +15,5 @@ ok   uploads are inspected after scalars, lists and nested Params
 ok   int reads a bounded decimal and never raises
 ok   parse_int accepts an optional minus and at most 18 digits
 ok   page_number is 1-based and clamped to Params.max_page
-17 tests, 98 assertions, 0 failures
+ok   add_upload builds a list; another kind of the same name evicts it, and it evicts them
+18 tests, 106 assertions, 0 failures

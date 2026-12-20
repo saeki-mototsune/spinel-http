@@ -247,4 +247,22 @@ test "page_number is 1-based and clamped to Params.max_page" do
   assert_equal 1, p.page_number
 end
 
+test "add_upload builds a list; another kind of the same name evicts it, and it evicts them" do
+  p = SpinelHttp::Params.new
+  p.set_value("a", "text")
+  p.add_upload("a", SpinelHttp::UploadedFile.new("1.txt", "text/plain", "1".b))
+  p.add_upload("a", SpinelHttp::UploadedFile.new("2.txt", "text/plain", "2".b))
+  assert_nil p["a"]
+  assert_equal ["1.txt", "2.txt"], p.uploads("a").map { |f| f.original_filename }
+  refute p.empty?
+  assert_includes p.inspect, "\"a\"=>["
+  p.set_upload("a", SpinelHttp::UploadedFile.new("3.txt", "text/plain", "3".b))
+  assert_equal [], p.uploads("a")
+  assert_equal "3.txt", p.upload("a").original_filename
+  p.set_upload_path(["b", ""], SpinelHttp::UploadedFile.new("4.txt", "text/plain", "4".b))
+  p.set_value("b", "x")
+  assert_equal [], p.uploads("b")
+  assert_equal "x", p["b"]
+end
+
 SpinelHttpTest.summary
