@@ -57,6 +57,17 @@ test "an encoded slash is read both ways, and the lower limit applies" do
   assert_equal 1000, limits({ "/files/big/" => 5000 }).body_limit_for("/files%2Fbig/x")
 end
 
+test "with an encoded slash every entry above the split path counts, not only the longest" do
+  # a route with a parameter after its catch-all reads "a%2Fprivate" as two
+  # segments and "big%2Fx" as one, so the raised entry is not what it reaches
+  l = limits({ "/files/a/private" => 10, "/files/a/private/big" => 5000 })
+  ["/files/a%2Fprivate/big%2Fx", "/files/a%2Fprivate/big", "/files/a/private%2Fbig.json",
+   "/files/a/private/big/x%2Fy"].each do |target|
+    assert_equal 10, l.body_limit_for(target)
+  end
+  assert_equal 5000, l.body_limit_for("/files/a/private/big/x")
+end
+
 test "an extension lowers a limit and never raises one" do
   l = limits({ "/files/" => 100, "/files/big" => 5000 })
   assert_equal 5000, l.body_limit_for("/files/%62ig/")

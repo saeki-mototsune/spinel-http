@@ -226,8 +226,10 @@ that no spelling reaches a handler past its limit, whatever the router makes
 of it:
 
 - An encoded slash is read as part of its segment and as a separator (a
-  catch-all route may join the segments again): `/webhooks%2Fstripe` has the
-  lower of the limits of the two.
+  catch-all route may join the segments again), so `/webhooks%2Fstripe` has
+  no more than the limit of `/webhooks/stripe`. In such a path every entry
+  above it counts, not only the longest: with a low `/files` and a high
+  `/files/big`, `/files/big/a%2Fb` has the low limit.
 - The last segment is read with its extension and without.
   `/webhooks.json` has the low limit of `/webhooks`, but `/uploads.json`
   does not have the high one of `/uploads`. Give it its own entry,

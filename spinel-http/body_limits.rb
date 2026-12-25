@@ -17,7 +17,10 @@ module SpinelHttp
   # or, joined by a catch-all route, two) and an extension on the last
   # segment (`/files/big.json`, a format or part of the name). Then the
   # lowest limit of the readings applies: a client chooses the spelling, and
-  # must neither leave a lower limit by it nor carry a higher one along.
+  # must neither leave a lower limit by it nor carry a higher one along. A
+  # route may read one encoded slash as a separator and the next as part of a
+  # parameter, so with one in the path every entry the split path is below
+  # counts, not only the longest.
   class BodyLimits
     # What a Content-Length of more than 18 digits is read as (NOTES.md rule
     # 10). Every limit is below it, so such a length is over any of them.
@@ -107,7 +110,8 @@ module SpinelHttp
 
     # The largest body, in bytes, a request for `target` may have: the limit
     # of the longest entry its path is at or below, else the default; the
-    # lowest such limit when the path has several readings.
+    # lowest such limit when the path has several readings (the class
+    # comment).
     # @param target [String] the request target as sent, query included
     # @return [Integer]
     def body_limit_for(target)
@@ -117,11 +121,38 @@ module SpinelHttp
       limit = reading_limit(segments)
       return limit unless BodyLimits.slash_inside?(segments)
 
-      split = reading_limit(BodyLimits.entry_segments(segments.join("/")))
-      split < limit ? split : limit
+      lowest_covering(BodyLimits.entry_segments(segments.join("/")), limit)
     end
 
     private
+
+    # The lowest of `limit` and the limits of all entries `segments` are at
+    # or below, the last one with or without its extension.
+    def lowest_covering(segments, limit)
+      cut = without_extension(segments)
+      found = limit
+      i = 0
+      while i < @entry_paths.size
+        entry = @entry_paths[i]
+        found = @entry_limits[i] if @entry_limits[i] < found && (covers?(entry, segments) || covers?(entry, cut))
+        i += 1
+      end
+      found
+    end
+
+    # `segments` with the last one cut before its extension, [] when it has
+    # none.
+    def without_extension(segments)
+      cut = Array.new(0) { "" }
+      return cut if segments.empty?
+
+      last = segments[segments.size - 1]
+      stem = BodyLimits.stem_bytes(last)
+      return cut if stem == 0
+
+      segments.each_with_index { |segment, i| cut << (i == segments.size - 1 ? last.byteslice(0, stem).to_s : segment) }
+      cut
+    end
 
     # The limit of the path `segments` name, with the last one whole and
     # without its extension, the lower of the two; only the first when an
@@ -131,12 +162,9 @@ module SpinelHttp
       limit = entry_limit(whole)
       return limit if segments.empty? || (whole >= 0 && @entry_paths[whole].size == segments.size)
 
-      last = segments[segments.size - 1]
-      stem = BodyLimits.stem_bytes(last)
-      return limit if stem == 0
+      cut = without_extension(segments)
+      return limit if cut.empty?
 
-      cut = segments[0, segments.size - 1]
-      cut << last.byteslice(0, stem).to_s
       bare = entry_limit(longest_entry(cut))
       bare < limit ? bare : limit
     end

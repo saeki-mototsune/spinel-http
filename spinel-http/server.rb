@@ -162,11 +162,12 @@ module SpinelHttp
     # the longest entry wins, and a final "/" changes nothing. The path is
     # compared decoded, by segments, as Request#path_segments gives it. A
     # path with an encoded slash is read with and without the slash as a
-    # separator, one with an extension on its last segment
-    # (`/webhooks.json`) with and without it, and the lowest limit of the
-    # readings applies: such a spelling keeps a low limit and never gains a
-    # raised one. An entry that does not start with "/" or is "/" alone, two
-    # entries for one path, and a negative limit are an ArgumentError.
+    # separator (then every entry above it counts, not only the longest),
+    # one with an extension on its last segment (`/webhooks.json`) with and
+    # without it, and the lowest limit of the readings applies: such a
+    # spelling keeps a low limit and never gains a raised one. An entry that
+    # does not start with "/" or is "/" alone, two entries for one path, and a
+    # negative limit are an ArgumentError.
     # http2: a connection that opens with the HTTP/2 connection preface is
     # served as HTTP/2 over cleartext (h2c with prior knowledge, RFC 9113
     # section 3.3); false answers it as HTTP/1.1 would (400).
