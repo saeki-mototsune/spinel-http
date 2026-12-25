@@ -144,7 +144,7 @@ The server answers these itself and closes the connection:
 | --- | --- |
 | 400 | A malformed request line or header line, a header name that is not a token, CR, LF or NUL in the head, a head over `max_head_bytes`, or an invalid or duplicated Content-Length. |
 | 411 | Any Transfer-Encoding: chunked request bodies are not supported. |
-| 413 | A Content-Length over `max_body_bytes`. The body is not read. |
+| 413 | A Content-Length over `max_body_bytes`, or over the path's limit in `body_limits`. The body is not read. |
 | 408 | A head not whole within `head_timeout` of its first byte, or a body not whole within `body_timeout` of the head. |
 | 503 | A connection accepted while `max_connections` are open. It is closed at once; the warning is logged once until a slot frees. |
 
@@ -174,7 +174,7 @@ default writes `level: message` lines to standard error.
 
 Over HTTP/2 the server answers 400, 413 and 408 on the stream instead, and
 the connection stays: 400 for a header list over `max_head_bytes`, 413 for
-a `content-length` or a body over `max_body_bytes`, 408 for a body not
+a `content-length` or a body over its limit (`max_body_bytes`, `body_limits`), 408 for a body not
 whole within `body_timeout`. A stream past `max_streams` is refused with
 `REFUSED_STREAM`.
 
@@ -189,6 +189,7 @@ decoded body over its limit is a 400, not a 413.
 | --- | --- | --- |
 | Request head | 64 KiB | `Server.new(..., max_head_bytes:)` |
 | Request body, as sent | 10 MiB | `Server.new(..., max_body_bytes:)` |
+| The same, under a path | as `max_body_bytes` | `Server.new(..., body_limits:)` |
 | Decoded (gunzipped) body | 10 MiB | `request.decoded_body(limit)` |
 | One uploaded file | 5 MiB | `SpinelHttp::Multipart.configure(max_upload_bytes, max_parts)` |
 | Parts in one multipart body | 128 | the same call |
@@ -198,12 +199,47 @@ decoded body over its limit is a 400, not a 413.
 Over HTTP/2, `max_head_bytes` bounds a header block both as sent (HPACK
 compressed: past it the connection ends, since the block cannot be skipped)
 and decoded (a 400), and is advertised as `SETTINGS_MAX_HEADER_LIST_SIZE`.
-`max_body_bytes` bounds each request's body. The server reopens the
-flow-control window as soon as it has read the bytes, so concurrent uploads
-on one connection do not wait for each other; the bodies one connection
-holds for requests waiting their turn can therefore reach `max_streams`
-times `max_body_bytes` (about 1 GiB with the defaults). Lower `max_streams`
-or `max_body_bytes` where that is too much memory for one client.
+`max_body_bytes`, or the path's entry in `body_limits`, bounds each
+request's body. The server reopens the flow-control window as soon as it has
+read the bytes, so concurrent uploads on one connection do not wait for each
+other; the bodies one connection holds for requests waiting their turn can
+therefore reach `max_streams` times the largest of these limits (about 1 GiB
+with the defaults). Lower `max_streams` or the limit where that is too much
+memory for one client.
+
+`body_limits:` gives some paths a limit of their own, lower or higher than
+`max_body_bytes`:
+
+```ruby
+SpinelHttp::Server.new(handler, max_body_bytes: 1_048_576,
+                                body_limits: { "/webhooks" => 8_192, "/uploads" => 52_428_800 })
+```
+
+An entry holds for its path and everything below it, never for `/webhooksy`;
+a final `/` changes nothing, and the longest entry that matches wins. The
+request's path is compared as `request.path_segments` reads it
+(percent-decoded, empty segments dropped). A path that is not valid UTF-8 has
+`max_body_bytes`.
+
+Where a path has more than one reading, the lowest limit of them applies, so
+that no spelling reaches a handler past its limit, whatever the router makes
+of it:
+
+- An encoded slash is read as part of its segment and as a separator (a
+  catch-all route may join the segments again), so `/webhooks%2Fstripe` has
+  no more than the limit of `/webhooks/stripe`. In such a path every entry
+  above it counts, not only the longest: with a low `/files` and a high
+  `/files/big`, `/files/big/a%2Fb` has the low limit.
+- The last segment is read with its extension and without.
+  `/webhooks.json` has the low limit of `/webhooks`, but `/uploads.json`
+  does not have the high one of `/uploads`. Give it its own entry,
+  `"/uploads.json"`, where clients send bodies there; an entry that names the
+  extension holds for that spelling alone.
+
+An entry that does not start with `/` or is `/` alone, and two entries for
+one path (`/a` and `/a/`), raise `ArgumentError`. The limit goes by the path, not
+by the handler, since the server decides it before it reads the body and
+calls the handler.
 
 `Multipart.configure` and the `trusted_proxy` settings are module-level:
 call them once at boot, before the server starts.

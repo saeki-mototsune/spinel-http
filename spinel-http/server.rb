@@ -8,6 +8,7 @@ require "spinel-http/body_writer"
 require "spinel-http/client_error"
 require "spinel-http/stream_failure"
 require "spinel-http/log"
+require "spinel-http/body_limits"
 require "spinel-http/http2"
 
 module SpinelHttp
@@ -155,6 +156,18 @@ module SpinelHttp
     # either it gets 408 and the connection closes.
     # max_connections caps the connections open at once (each is a thread);
     # one accepted over it gets 503 and is closed at once.
+    # max_body_bytes: a longer request body is answered 413 before it is
+    # read. body_limits lowers or raises that for some paths, `{"/webhooks" =>
+    # 8_192}`: an entry's limit holds for its path and everything below it,
+    # the longest entry wins, and a final "/" changes nothing. The path is
+    # compared decoded, by segments, as Request#path_segments gives it. A
+    # path with an encoded slash is read with and without the slash as a
+    # separator (then every entry above it counts, not only the longest),
+    # one with an extension on its last segment (`/webhooks.json`) with and
+    # without it, and the lowest limit of the readings applies: such a
+    # spelling keeps a low limit and never gains a raised one. An entry that
+    # does not start with "/" or is "/" alone, two entries for one path, and a
+    # negative limit are an ArgumentError.
     # http2: a connection that opens with the HTTP/2 connection preface is
     # served as HTTP/2 over cleartext (h2c with prior knowledge, RFC 9113
     # section 3.3); false answers it as HTTP/1.1 would (400).
@@ -166,7 +179,7 @@ module SpinelHttp
                    reuse_port: false,
                    stream_write_timeout: 15, listen_fd: -1,
                    head_timeout: 30.0, body_timeout: 120.0, max_connections: 1024,
-                   http2: true, max_streams: 100)
+                   http2: true, max_streams: 100, body_limits: BodyLimits.no_entries)
       @handler = handler
       @http2 = http2
       @listen_fd = listen_fd
@@ -184,7 +197,7 @@ module SpinelHttp
       @max_connections = max_connections
       @drain_timeout = drain_timeout
       @max_head_bytes = max_head_bytes
-      @max_body_bytes = max_body_bytes
+      @body_limits = BodyLimits.new(max_body_bytes, body_limits)
       @logger = logger
       @running = false
       @accept_thread = nil
@@ -202,7 +215,7 @@ module SpinelHttp
       # The bytes a connection over max_connections is answered with, built
       # once: shedding allocates no response.
       @overloaded = overloaded_text
-      @h2_limits = Http2Limits.new(@read_wait, @head_timeout, @body_timeout, max_head_bytes, max_body_bytes,
+      @h2_limits = Http2Limits.new(@read_wait, @head_timeout, @body_timeout, max_head_bytes, @body_limits,
                                    stream_write_timeout, max_streams)
     end
 
@@ -721,7 +734,7 @@ module SpinelHttp
 
         length = body_length(head.headers["content-length"])
         raise Rejected.new(400) if length < 0
-        raise Rejected.new(413) if length > @max_body_bytes
+        raise Rejected.new(413) if length > 0 && length > @body_limits.body_limit_for(head.target)
 
         if rest.bytesize < length
           body_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @body_timeout
@@ -971,8 +984,8 @@ module SpinelHttp
 
     # Content-Length as an Integer: 0 when absent, -1 when it is not a plain
     # decimal number (including duplicated headers joined as "5, 5").
-    # More than 18 significant digits is reported as just over max_body_bytes
-    # (so 413) without calling to_i: Spinel's String#to_i raises RangeError
+    # More than 18 significant digits is read as BodyLimits::OVERSIZED, over
+    # every limit (so 413), without calling to_i: Spinel's String#to_i raises RangeError
     # past 2**63-1 instead of saturating or promoting to Bignum.
     def body_length(value)
       return 0 if value.nil?
@@ -981,7 +994,7 @@ module SpinelHttp
       first = 0
       first += 1 while first < value.bytesize - 1 && value.getbyte(first) == 48
       digits = value.bytesize - first
-      return @max_body_bytes + 1 if digits > 18
+      return BodyLimits::OVERSIZED if digits > 18
 
       value.byteslice(first, digits).to_i
     end

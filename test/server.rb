@@ -575,6 +575,40 @@ test "a body over max_body_bytes gets 413 and the connection closes" do
   c.close
 end
 
+# The status line of the answer to one request head announcing `length`
+# bytes, none of which is sent: a 413 comes before the body is read.
+def announced(port, target, length)
+  c = RawClient.new(port)
+  c.send_raw("POST #{target} HTTP/1.1\r\nHost: t\r\nContent-Length: #{length}\r\n\r\n")
+  line = c.read_response(false).status_line
+  c.close
+  line
+end
+
+test "body_limits lowers or raises max_body_bytes under a path, before the body is read" do
+  server = SpinelHttp::Server.new(ServerTestApp.new, port: 0, read_timeout: 1, max_body_bytes: 64,
+                                  body_limits: { "/hooks/" => 8, "/echo" => 100 }, logger: TestLog.new($log))
+  server.start
+  too_large = "HTTP/1.1 413 Content Too Large"
+  assert_equal too_large, announced(server.port, "/hooks/stripe", 9)
+  assert_equal too_large, announced(server.port, "/%68ooks//stripe.json?x=1", 9)
+  assert_equal too_large, announced(server.port, "/hello", 65)
+  assert_equal too_large, announced(server.port, "/echo", 101)
+  # past 18 digits: 413 under a raised limit too
+  assert_equal too_large, announced(server.port, "/echo", "99999999999999999999999999")
+  c = RawClient.new(server.port)
+  c.send_raw("POST /echo HTTP/1.1\r\nHost: t\r\nContent-Length: 100\r\n\r\n#{"a" * 100}")
+  assert_equal 100, c.read_response(false).body.bytesize
+  # the same connection, another path: each request has its own limit
+  c.send_raw("POST /hooks/x HTTP/1.1\r\nHost: t\r\nContent-Length: 8\r\n\r\n12345678")
+  assert_equal "HTTP/1.1 404 Not Found", c.read_response(false).status_line
+  c.send_raw("POST /hooks/x HTTP/1.1\r\nHost: t\r\nContent-Length: 9\r\n\r\n")
+  assert_equal too_large, c.read_response(false).status_line
+  assert c.closed_by_server?
+  c.close
+  server.stop
+end
+
 test "a Content-Length too large for an Integer gets 413" do
   c = RawClient.new($server.port)
   c.send_raw("POST /echo HTTP/1.1\r\nHost: t\r\nContent-Length: 99999999999999999999999999\r\n\r\n")
