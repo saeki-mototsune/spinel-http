@@ -1,0 +1,12 @@
+ok   without entries every target has the default
+ok   an entry takes its path and what is below it, with or without the final slash
+ok   an entry takes no path that only starts with the same letters, nor one it is inside of
+ok   a path spelled another way has the limit of the path a router reads in it
+ok   an extension on the last segment does not leave the entry
+ok   the longest entry wins, lower or higher than the default, in any order
+ok   the entry naming the extension wins over the one without; of one path twice the lower limit wins
+ok   a non-ASCII entry is matched by its percent-encoded path
+ok   a path that is not valid UTF-8 has the default
+ok   no limit reaches OVERSIZED, what a Content-Length of more than 18 digits is read as
+ok   an entry that could never match, or a negative limit, is an ArgumentError
+11 tests, 57 assertions, 0 failures

@@ -5,6 +5,7 @@ require "spinel-http/request"
 require "spinel-http/response"
 require "spinel-http/body_writer"
 require "spinel-http/log"
+require "spinel-http/body_limits"
 
 module SpinelHttp
   # A connection error (RFC 9113 section 5.4.1): the session answers GOAWAY
@@ -29,14 +30,14 @@ module SpinelHttp
   # off an application's (NOTES.md rule 6).
   class Http2Limits
     attr_reader :h2_read_wait, :h2_head_timeout, :h2_body_timeout, :h2_max_head_bytes,
-                :h2_max_body_bytes, :h2_write_timeout, :h2_max_streams
+                :h2_body_limits, :h2_write_timeout, :h2_max_streams
 
-    def initialize(read_wait, head_timeout, body_timeout, max_head_bytes, max_body_bytes, write_timeout, max_streams)
+    def initialize(read_wait, head_timeout, body_timeout, max_head_bytes, body_limits, write_timeout, max_streams)
       @h2_read_wait = read_wait
       @h2_head_timeout = head_timeout
       @h2_body_timeout = body_timeout
       @h2_max_head_bytes = max_head_bytes
-      @h2_max_body_bytes = max_body_bytes
+      @h2_body_limits = body_limits
       @h2_write_timeout = write_timeout
       @h2_max_streams = max_streams
     end
@@ -53,7 +54,7 @@ module SpinelHttp
 
     attr_reader :h2_id
     attr_accessor :h2_state, :h2_method, :h2_path, :h2_headers, :h2_body, :h2_content_length,
-                  :h2_received, :h2_send_window, :h2_recv_window, :h2_deadline, :h2_reject_status,
+                  :h2_body_limit, :h2_received, :h2_send_window, :h2_recv_window, :h2_deadline, :h2_reject_status,
                   :h2_reset
 
     def initialize(id, send_window, recv_window)
@@ -66,6 +67,8 @@ module SpinelHttp
       @h2_body = +""
       # -1 when the request has no content-length
       @h2_content_length = -1
+      # the largest body its path may have (BodyLimits), once that is known
+      @h2_body_limit = 0
       @h2_received = 0
       @h2_send_window = send_window
       @h2_recv_window = recv_window
@@ -137,9 +140,9 @@ module SpinelHttp
   #
   # Limits: at most `max_streams` streams open at once (more are refused
   # with REFUSED_STREAM); a header block at most max_head_bytes compressed
-  # and as a header list (400 past it); a body at most max_body_bytes (413),
-  # so the bodies buffered on one connection at most max_streams times that;
-  # a frame, and a header block with its
+  # and as a header list (400 past it); a body at most its path's limit
+  # (BodyLimits; 413), so the bodies buffered on one connection at most
+  # max_streams times the largest one; a frame, and a header block with its
   # CONTINUATIONs, whole within head_timeout of its first byte; a body
   # within body_timeout of its HEADERS (408); a write within
   # stream_write_timeout; an idle connection closed after read_timeout.
@@ -604,7 +607,7 @@ module SpinelHttp
         return nil
       end
       stream.h2_received += data.bytesize
-      if stream.h2_received > @limits.h2_max_body_bytes
+      if stream.h2_received > stream.h2_body_limit
         h2_credit_connection(len)
         h2_release_body(stream)
         stream.h2_state = Http2Stream::HALF_CLOSED if end_stream
@@ -618,8 +621,8 @@ module SpinelHttp
       end
       stream.h2_body << data
       # the connection window is reopened as soon as the bytes are read:
-      # each body is bounded by max_body_bytes, so a connection holds at
-      # most max_streams of them
+      # each body is bounded by its limit (BodyLimits), so a connection
+      # holds at most max_streams of them
       h2_credit_connection(len)
       if end_stream
         if stream.h2_content_length >= 0 && stream.h2_received != stream.h2_content_length
@@ -765,7 +768,7 @@ module SpinelHttp
         h2_reset(id, PROTOCOL_ERROR)
         return nil
       end
-      if stream.h2_content_length > @limits.h2_max_body_bytes
+      if stream.h2_content_length > stream.h2_body_limit
         stream.h2_state = Http2Stream::HALF_CLOSED if end_stream
         h2_reject(stream, 413)
         return nil
@@ -972,11 +975,12 @@ module SpinelHttp
       end
       length = headers["content-length"]
       unless length.nil?
-        stream.h2_content_length = Http2Session.content_length_of(length, @limits.h2_max_body_bytes)
+        stream.h2_content_length = Http2Session.content_length_of(length)
         return false if stream.h2_content_length < 0
       end
       stream.h2_method = method
       stream.h2_path = path
+      stream.h2_body_limit = @limits.h2_body_limits.body_limit_for(path)
       true
     end
 
@@ -1379,15 +1383,15 @@ module SpinelHttp
     end
 
     # content-length as an Integer, -1 when it is not a plain decimal; more
-    # than 18 digits is just over `max` (NOTES.md rule 10).
-    def self.content_length_of(value, max)
+    # than 18 digits is over every limit (NOTES.md rule 10).
+    def self.content_length_of(value)
       s = value.to_s # NOTES.md rule 3
       return -1 unless HttpParser.digits?(s)
 
       first = 0
       first += 1 while first < s.bytesize - 1 && s.getbyte(first) == 48
       digits = s.bytesize - first
-      return max + 1 if digits > 18
+      return BodyLimits::OVERSIZED if digits > 18
 
       s.byteslice(first, digits).to_i
     end

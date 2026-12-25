@@ -670,6 +670,35 @@ test "a content-length over max_body_bytes is 413 and the stream is reset" do
   server.stop
 end
 
+test "body_limits lowers or raises max_body_bytes under a path, with a content-length or without" do
+  server = SpinelHttp::Server.new(H2App.new, port: 0, logger: TestLog.new($log), read_timeout: 5, max_body_bytes: 10,
+                                  body_limits: { "/hooks/" => 4, "/echo" => 20 })
+  server.start
+  c = h2_client(server)
+  post = [":method", "POST", ":scheme", "http", ":path"]
+  # refused from the content-length, no DATA sent
+  c.headers(1, post + ["/%68ooks/stripe", ":authority", "test", "content-length", "5"], false)
+  assert_equal "413", c.exchange(1).status
+  # refused while DATA arrives, the stream still open
+  c.headers(3, post + ["/hooks/stripe", ":authority", "test"], false)
+  c.frame(H2::DATA, 0, 3, "123")
+  c.frame(H2::DATA, 0, 3, "45")
+  assert_equal "413", c.exchange(3).status
+  c.post(5, "/hooks/stripe", "1234")
+  assert_equal "404", c.exchange(5).status
+  c.post(7, "/hello", "0123456789A")
+  assert_equal "413", c.exchange(7).status
+  c.post(9, "/echo", "0123456789" * 2)
+  assert_equal 20, c.exchange(9).body.bytesize
+  c.post(11, "/echo", "#{"0123456789" * 2}A")
+  assert_equal "413", c.exchange(11).status
+  # past 18 digits: 413 under a raised limit too
+  c.headers(13, post + ["/echo", ":authority", "test", "content-length", "99999999999999999999999999"], false)
+  assert_equal "413", c.exchange(13).status
+  c.close
+  server.stop
+end
+
 test "concurrent uploads adding up to more than max_body_bytes do not wait for each other" do
   server = h2_server(max_body_bytes: 100_000)
   c = h2_client(server)

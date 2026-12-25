@@ -9,6 +9,7 @@ ok   POST with a Content-Length body is echoed back
 ok   malformed request line gets 400 and the connection closes
 ok   an oversized head gets 400 and the connection closes
 ok   a body over max_body_bytes gets 413 and the connection closes
+ok   body_limits lowers or raises max_body_bytes under a path, before the body is read
 ok   a Content-Length too large for an Integer gets 413
 ok   a zero-padded Content-Length is read as its value
 ok   a head over max_head_bytes with no blank line yet gets 400
@@ -78,4 +79,4 @@ ok   listen_fd naming a read-write regular file raises PortInUse
 ok   listen_fd naming a connected socket that does not listen raises PortInUse
 ok   where SO_ACCEPTCONN cannot be read (macOS) an inherited listener is still served
 ok   where SO_ACCEPTCONN cannot be read (macOS) a file, a closed number and a connected socket are still refused
-80 tests, 339 assertions, 0 failures
+81 tests, 348 assertions, 0 failures
