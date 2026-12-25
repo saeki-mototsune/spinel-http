@@ -8,7 +8,8 @@
   wins. A longer body is a 413 before it is read, from its Content-Length;
   over HTTP/2 also while a body without one arrives. Paths are compared as
   `Request#path_segments` reads them, so a percent-encoded path or a doubled
-  slash has the same limit. Without the option nothing changes.
+  slash has the same limit; where an encoded slash or an extension gives a
+  path several readings, the lowest limit of them applies. Without the option nothing changes.
 
 ## 0.4.0
 

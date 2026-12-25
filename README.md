@@ -218,11 +218,24 @@ SpinelHttp::Server.new(handler, max_body_bytes: 1_048_576,
 An entry holds for its path and everything below it, never for `/webhooksy`;
 a final `/` changes nothing, and the longest entry that matches wins. The
 request's path is compared as `request.path_segments` reads it
-(percent-decoded, empty segments dropped), and an extension on its last
-segment is ignored (`/webhooks.json` has the limit of `/webhooks`), so
-another spelling of a path a router accepts has the same limit. A path that
-is not valid UTF-8 has `max_body_bytes`. An entry that does not start with
-`/`, or is `/` alone, raises `ArgumentError`. The limit goes by the path, not
+(percent-decoded, empty segments dropped). A path that is not valid UTF-8 has
+`max_body_bytes`.
+
+Where a path has more than one reading, the lowest limit of them applies, so
+that no spelling reaches a handler past its limit, whatever the router makes
+of it:
+
+- An encoded slash is read as part of its segment and as a separator (a
+  catch-all route may join the segments again): `/webhooks%2Fstripe` has the
+  lower of the limits of the two.
+- The last segment is read with its extension and without.
+  `/webhooks.json` has the low limit of `/webhooks`, but `/uploads.json`
+  does not have the high one of `/uploads`. Give it its own entry,
+  `"/uploads.json"`, where clients send bodies there; an entry that names the
+  extension holds for that spelling alone.
+
+An entry that does not start with `/` or is `/` alone, and two entries for
+one path (`/a` and `/a/`), raise `ArgumentError`. The limit goes by the path, not
 by the handler, since the server decides it before it reads the body and
 calls the handler.
 

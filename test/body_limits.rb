@@ -38,11 +38,33 @@ test "a path spelled another way has the limit of the path a router reads in it"
   ["/%77ebhooks/stripe", "/webhook%73", "//webhooks//stripe", "///webhooks", "/webhooks/%zz"].each do |target|
     assert_equal 10, WEBHOOKS.body_limit_for(target)
   end
-  # one segment holding a slash, dot segments and an absolute-form target
-  # are other paths to Request#path_segments too
-  ["/webhooks%2Fstripe", "/./webhooks/stripe", "/x/../webhooks/stripe", "http://h/webhooks/stripe"].each do |target|
+  # dot segments and an absolute-form target are other paths to
+  # Request#path_segments too
+  ["/./webhooks/stripe", "/x/../webhooks/stripe", "http://h/webhooks/stripe"].each do |target|
     assert_equal 1000, WEBHOOKS.body_limit_for(target)
   end
+end
+
+test "an encoded slash is read both ways, and the lower limit applies" do
+  # Request#path_segments keeps "private/x" one segment; a router's
+  # catch-all route joins the segments with "/" again
+  l = limits({ "/files/" => 100, "/files/private/" => 10, "/files/big/" => 5000 })
+  ["/files/private%2Fx", "/files/private%2fx.json", "/files/%2Fprivate/x", "/files/private%2F", "/files%2Fprivate/x"].each do |target|
+    assert_equal 10, l.body_limit_for(target)
+  end
+  assert_equal 5000, l.body_limit_for("/files/big/x")
+  assert_equal 100, l.body_limit_for("/files/big%2Fx")
+  assert_equal 1000, limits({ "/files/big/" => 5000 }).body_limit_for("/files%2Fbig/x")
+end
+
+test "an extension lowers a limit and never raises one" do
+  l = limits({ "/files/" => 100, "/files/big" => 5000 })
+  assert_equal 5000, l.body_limit_for("/files/%62ig/")
+  ["/files/big.json", "/files/big.a-b", "/files/big.", "/files/big%2Ejson"].each do |target|
+    assert_equal 100, l.body_limit_for(target)
+  end
+  assert_equal 5000, l.body_limit_for("/files/big/a.json")
+  assert_equal 1000, limits({ "/big" => 5000 }).body_limit_for("/big.json")
 end
 
 test "an extension on the last segment does not leave the entry" do
@@ -66,11 +88,10 @@ test "the longest entry wins, lower or higher than the default, in any order" do
   end
 end
 
-test "the entry naming the extension wins over the one without; of one path twice the lower limit wins" do
-  l = limits({ "/feed" => 10, "/feed.json" => 5000, "/twice/" => 30, "/twice" => 20 })
+test "an entry naming the extension holds for that spelling alone" do
+  l = limits({ "/feed" => 10, "/feed.json" => 5000 })
   assert_equal 5000, l.body_limit_for("/feed.json")
   assert_equal 10, l.body_limit_for("/feed.xml")
-  assert_equal 20, l.body_limit_for("/twice")
 end
 
 test "a non-ASCII entry is matched by its percent-encoded path" do
@@ -89,11 +110,12 @@ test "no limit reaches OVERSIZED, what a Content-Length of more than 18 digits i
   assert huge.body_limit_for("/a") < SpinelHttp::BodyLimits::OVERSIZED
 end
 
-test "an entry that could never match, or a negative limit, is an ArgumentError" do
+test "an entry that could never match, one path twice, or a negative limit, is an ArgumentError" do
   assert_raises("ArgumentError") { limits({ "webhooks/" => 10 }) }
   assert_raises("ArgumentError") { limits({ "/" => 10 }) }
   assert_raises("ArgumentError") { limits({ "" => 10 }) }
   assert_raises("ArgumentError") { limits({ "/webhooks" => -1 }) }
+  assert_raises("ArgumentError") { limits({ "/webhooks" => 10, "/webhooks/" => 20 }) }
 end
 
 SpinelHttpTest.summary

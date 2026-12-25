@@ -11,6 +11,13 @@ module SpinelHttp
   # a router built on it) reads it: percent-decoded, empty segments dropped.
   # Compared as sent, `/%77ebhooks/x` and `//webhooks/x` would reach the
   # handler of `/webhooks/x` without its lower limit.
+  #
+  # Two things have more than one reading, and which one a route takes is the
+  # router's business: an encoded slash (`/files/private%2Fx` is one segment,
+  # or, joined by a catch-all route, two) and an extension on the last
+  # segment (`/files/big.json`, a format or part of the name). Then the
+  # lowest limit of the readings applies: a client chooses the spelling, and
+  # must neither leave a lower limit by it nor carry a higher one along.
   class BodyLimits
     # What a Content-Length of more than 18 digits is read as (NOTES.md rule
     # 10). Every limit is below it, so such a length is over any of them.
@@ -48,7 +55,9 @@ module SpinelHttp
       Array.new(0) { "" }
     end
 
-    # The bytes of `segment` before its last ".", 0 without one.
+    # The bytes of `segment` before its last ".", 0 without one. Any
+    # extension counts, not only what some router takes for a format: the
+    # reading without it can only lower a limit.
     # @param segment [String]
     # @return [Integer]
     def self.stem_bytes(segment)
@@ -58,10 +67,18 @@ module SpinelHttp
       i > 0 ? i : 0
     end
 
+    # Whether a decoded segment holds a "/" (it was sent as "%2F").
+    # @param segments [Array<String>]
+    # @return [Boolean]
+    def self.slash_inside?(segments)
+      segments.any? { |segment| segment.include?("/") }
+    end
+
     # @param default [Integer] the limit of a path under no entry
     # @param entries [Hash{String => Integer}] path => limit
     # @raise [ArgumentError] for an entry that could never match (a path
-    #   that does not start with "/" or is "/" alone) or a negative limit
+    #   that does not start with "/" or is "/" alone), two entries for one
+    #   path ("/a" and "/a/"), or a negative limit
     def initialize(default, entries)
       @default_limit = BodyLimits.below_oversized(default)
       @entry_paths = Array.new(0) { Array.new(0) { "" } }
@@ -72,6 +89,10 @@ module SpinelHttp
           raise ArgumentError, "body_limits: #{path.inspect} must start with \"/\" and not be \"/\" alone"
         end
         raise ArgumentError, "body_limits: the limit of #{path.inspect} must be at least 0" if limit < 0
+
+        if @entry_paths.any? { |known| known.join("/") == segments.join("/") }
+          raise ArgumentError, "body_limits: #{path.inspect} is the path of another entry too"
+        end
 
         @entry_paths << segments
         @entry_limits << BodyLimits.below_oversized(limit)
@@ -85,54 +106,71 @@ module SpinelHttp
     end
 
     # The largest body, in bytes, a request for `target` may have: the limit
-    # of the longest entry its path is at or below, else the default. Of two
-    # entries for the same path ("/a" and "/a/") the lower limit counts.
+    # of the longest entry its path is at or below, else the default; the
+    # lowest such limit when the path has several readings.
     # @param target [String] the request target as sent, query included
     # @return [Integer]
     def body_limit_for(target)
       return @default_limit if @entry_limits.empty?
 
       segments = BodyLimits.target_segments(target)
-      found = @default_limit
-      best = 0
+      limit = reading_limit(segments)
+      return limit unless BodyLimits.slash_inside?(segments)
+
+      split = reading_limit(BodyLimits.entry_segments(segments.join("/")))
+      split < limit ? split : limit
+    end
+
+    private
+
+    # The limit of the path `segments` name, with the last one whole and
+    # without its extension, the lower of the two; only the first when an
+    # entry is that very path, extension included.
+    def reading_limit(segments)
+      whole = longest_entry(segments)
+      limit = entry_limit(whole)
+      return limit if segments.empty? || (whole >= 0 && @entry_paths[whole].size == segments.size)
+
+      last = segments[segments.size - 1]
+      stem = BodyLimits.stem_bytes(last)
+      return limit if stem == 0
+
+      cut = segments[0, segments.size - 1]
+      cut << last.byteslice(0, stem).to_s
+      bare = entry_limit(longest_entry(cut))
+      bare < limit ? bare : limit
+    end
+
+    # The index of the longest entry `segments` are at or below, -1 for none.
+    def longest_entry(segments)
+      found = -1
+      longest = 0
       i = 0
-      while i < @entry_limits.size
-        rank = entry_rank(@entry_paths[i], segments)
-        limit = @entry_limits[i]
-        if rank > best || (rank > 0 && rank == best && limit < found)
-          best = rank
-          found = limit
+      while i < @entry_paths.size
+        entry = @entry_paths[i]
+        if entry.size > longest && covers?(entry, segments)
+          longest = entry.size
+          found = i
         end
         i += 1
       end
       found
     end
 
-    private
+    def entry_limit(index)
+      index < 0 ? @default_limit : @entry_limits[index]
+    end
 
-    # How closely `entry` covers a request's path, 0 when it does not: higher
-    # for a longer entry, and for one that spells out the extension.
-    #
-    # The request's last segment also matches without its extension:
-    # `/webhooks.json` reaches the same handler as `/webhooks` in a router
-    # that reads a format there, and must not leave its limit by it.
-    def entry_rank(entry, segments)
-      last = entry.size - 1
-      return 0 if segments.size <= last
+    def covers?(entry, segments)
+      return false if segments.size < entry.size
 
       i = 0
-      while i < last
-        return 0 if entry[i] != segments[i]
+      while i < entry.size
+        return false if entry[i] != segments[i]
 
         i += 1
       end
-      wanted = entry[last]
-      given = segments[last]
-      return (entry.size * 2) + 1 if wanted == given
-      return 0 if segments.size > entry.size
-
-      stem = BodyLimits.stem_bytes(given)
-      stem > 0 && given.byteslice(0, stem).to_s == wanted ? entry.size * 2 : 0
+      true
     end
   end
 end
